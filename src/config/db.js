@@ -1,11 +1,18 @@
 'use strict';
 
 const mongoose = require('mongoose');
+const logger = require('../utils/shared/logger');
 
 const MAX_RETRIES = 5;
 const RETRY_DELAY_MS = 2000;
 
 let isConnected = false;
+
+mongoose.connection.on('connected', () => logger.info('Database connected'));
+mongoose.connection.on('disconnected', () => logger.info('Database disconnected'));
+mongoose.connection.on('error', (err) => {
+  if (isConnected) logger.error('Database connection error', err);
+});
 
 async function connectDb(attempt = 1) {
   if (isConnected) {
@@ -14,7 +21,9 @@ async function connectDb(attempt = 1) {
 
   const mongodbUri = process.env.MONGODB_URI;
   if (!mongodbUri || !String(mongodbUri).trim()) {
-    throw new Error('Missing required environment variable: MONGODB_URI');
+    const err = new Error('Missing required environment variable: MONGODB_URI');
+    logger.error('Database configuration missing', err, { variable: 'MONGODB_URI' });
+    throw err;
   }
 
   try {
@@ -23,6 +32,11 @@ async function connectDb(attempt = 1) {
     isConnected = true;
     return mongoose.connection;
   } catch (err) {
+    logger.error('Database connection failed', err, {
+      attempt,
+      maxAttempts: MAX_RETRIES,
+      retrying: attempt < MAX_RETRIES,
+    });
     if (attempt >= MAX_RETRIES) {
       throw err;
     }

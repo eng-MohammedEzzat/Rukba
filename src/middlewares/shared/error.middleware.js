@@ -2,6 +2,7 @@
 
 const ApiError = require('../../utils/shared/ApiError');
 const apiResponse = require('../../utils/shared/apiResponse');
+const logger = require('../../utils/shared/logger');
 
 function notFoundHandler(_req, _res, next) {
   next(new ApiError(404, 'الرابط المطلوب غير موجود'));
@@ -58,7 +59,7 @@ function errorData(err) {
   return null;
 }
 
-function errorHandler(err, _req, res, _next) {
+function errorHandler(err, req, res, _next) {
   let statusCode = err.statusCode || 500;
   let message =
     statusCode === 500 && !err.isOperational
@@ -84,6 +85,13 @@ function errorHandler(err, _req, res, _next) {
   if (statusCode === 429 && data.retryAfterSeconds != null) {
     res.set('Retry-After', String(data.retryAfterSeconds));
   }
+
+  logger.error('HTTP request failed', err, {
+    statusCode,
+    code: data.code,
+    method: req?.method,
+    route: req?.route?.path,
+  });
 
   return apiResponse(res, { statusCode, message, data });
 }

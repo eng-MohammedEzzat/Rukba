@@ -12,6 +12,7 @@
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "jest --runInBand",
     "test:regression": "node --test checks/auth-regressions.test.js",
+    "test:logging": "node --test checks/logging.test.js",
     "test:e2e": "playwright test",
     "test:perf": "playwright test tests/e2e/discovery.perf.spec.js"
   },
