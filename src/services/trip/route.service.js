@@ -137,6 +137,7 @@ function toAdminRoute(route) {
   if (!route) return null;
   return {
     ...toPublicRoute(route),
+    mapGeometry: route.mapGeometry ?? null,
     isActive: route.isActive,
     bookingFence: route.bookingFence,
     createdAt: route.createdAt,

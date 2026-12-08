@@ -14,8 +14,13 @@ const {
   createTripSchema,
   tripParamsSchema,
 } = require('../../../validators/trip/driverTrip.validator');
+const {
+  mapSearchBodySchema,
+  routeMapParamsSchema,
+} = require('../../../validators/trip/routeMap.validator');
 const { activityQuerySchema } = require('../../../validators/Driver/driverActivity.validator');
 const { earningsQuerySchema } = require('../../../validators/Driver/driverEarning.validator');
+const routeMapController = require('../../../controllers/trip/routeMap.controller');
 
 const router = Router();
 
@@ -27,6 +32,16 @@ router.use(
 );
 
 router.get('/routes', validate(routeQuerySchema, 'query'), driverTripController.listRoutes);
+router.post(
+  '/routes/map-search',
+  validate(mapSearchBodySchema, 'body'),
+  routeMapController.searchMapRoutes
+);
+router.get(
+  '/routes/:routeId/map',
+  validate(routeMapParamsSchema, 'params'),
+  routeMapController.getRouteMap
+);
 
 router.post('/trips', validate(createTripSchema), driverTripController.createRun);
 router.get('/trips/current', driverTripController.currentRun);

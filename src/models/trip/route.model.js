@@ -2,6 +2,7 @@
 
 const mongoose = require('mongoose');
 const { CURRENCIES } = require('../../constants/enums');
+const { isValidRouteGeometry } = require('../../utils/trip/routeGeometry');
 
 const routeSchema = new mongoose.Schema(
   {
@@ -53,6 +54,14 @@ const routeSchema = new mongoose.Schema(
           return value == null || (Number.isSafeInteger(value) && value >= 1);
         },
         message: 'distanceMeters must be a positive safe integer',
+      },
+    },
+    mapGeometry: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+      validate: {
+        validator: isValidRouteGeometry,
+        message: 'mapGeometry must be null or a simple LineString',
       },
     },
     isActive: {

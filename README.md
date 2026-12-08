@@ -210,10 +210,10 @@ Driver phase D1 adds Driver profile, admin application review, and related admin
 | GET | `/api/v1/admin/driver-applications` | List pending applications |
 | GET | `/api/v1/admin/driver-applications/:applicationId` | Read an application and its decision |
 | POST | `/api/v1/admin/driver-applications/:applicationId/decision` | Approve or reject once |
-| GET | `/api/v1/admin/routes` | All routes, including inactive; optional pagination, origin, destination, `isActive`, and search filters |
-| GET | `/api/v1/admin/routes/:routeId` | Read one route including admin-only lifecycle fields |
-| POST | `/api/v1/admin/routes` | Create a route; origin, destination, fare, and estimated duration are required (`201`) |
-| PATCH | `/api/v1/admin/routes/:routeId` | Update route details or active status; does not delete route history |
+| GET | `/api/v1/admin/routes` | All routes, including inactive; optional pagination, origin, destination, `isActive`, and search filters; admin payload may include optional `mapGeometry` |
+| GET | `/api/v1/admin/routes/:routeId` | Read one route including admin-only lifecycle fields and optional `mapGeometry` |
+| POST | `/api/v1/admin/routes` | Create a route; origin, destination, fare, and estimated duration are required (`201`); optional `mapGeometry` LineString or `null` |
+| PATCH | `/api/v1/admin/routes/:routeId` | Update route details, active status, or `mapGeometry` (including `null` to clear); does not delete route history |
 
 ### Admin dashboard and user lookup
 
@@ -270,7 +270,9 @@ An active, verified Driver with a complete profile can list active Routes, creat
 
 | Method | Path | Notes |
 |--------|------|-------|
-| GET | `/api/v1/driver/routes` | Active Routes; `page` 1+, `limit` 1–50, optional exact origin/destination filters |
+| GET | `/api/v1/driver/routes` | Active Routes; `page` 1+, `limit` 1–50, optional exact origin/destination filters (no `mapGeometry`) |
+| POST | `/api/v1/driver/routes/map-search` | Eligible driver; `{ "origin": [lng, lat], "destination": [lng, lat] }`; up to 10 direction-aware matches |
+| GET | `/api/v1/driver/routes/:routeId/map` | Eligible driver; `{ routeId, geometry }` or `404` `ROUTE_MAP_NOT_FOUND` |
 | POST | `/api/v1/driver/trips` | `{ "routeId", "vehicleLabel"? }`; creates the run already started |
 | GET | `/api/v1/driver/trips/current` | Current run or `trip:null` |
 | GET | `/api/v1/driver/trips/:tripId` | Owned current or historical run |
@@ -298,12 +300,14 @@ An eligible Driver can read owner-scoped accrued earnings from `GET /api/v1/driv
 
 ## Passenger booking
 
-All ticket routes below require `Authorization: Bearer <accessToken>` and the passenger role. `GET /api/v1/home` and `GET /api/v1/routes` also require a passenger access token. Passengers discover and book **active Routes**; Driver Trip runs are an operations surface, not a passenger booking catalog.
+All ticket routes below require `Authorization: Bearer <accessToken>` and the passenger role. `GET /api/v1/home` and `GET /api/v1/routes` also require a passenger access token. Passengers discover and book **active Routes**; Driver Trip runs are an operations surface, not a passenger booking catalog. Mini-map route discovery contract: [docs/route-map-api.ar.md](docs/route-map-api.ar.md).
 
 | Method | Path | Notes |
 |--------|------|--------|
 | GET | `/api/v1/home` | First-screen payload: public `user` and the passenger's `savedRoutes` (newest first, up to 20) |
-| GET | `/api/v1/routes` | Active route catalog (origin/destination picker); passenger-authenticated |
+| GET | `/api/v1/routes` | Active route catalog (origin/destination picker); passenger-authenticated; does not include `mapGeometry` |
+| POST | `/api/v1/routes/map-search` | Passenger; `{ "origin": [lng, lat], "destination": [lng, lat] }`; up to 10 direction-aware matches (`Cache-Control: no-store`) |
+| GET | `/api/v1/routes/:routeId/map` | Passenger; `{ routeId, geometry }` for an active mapped route; otherwise `404` `ROUTE_MAP_NOT_FOUND` |
 | POST | `/api/v1/saved-routes` | Save an active Route with `{ "routeId", "address"? }` (`address`: optional passenger label, max 120 chars); idempotent if already saved |
 | GET | `/api/v1/saved-routes` | Owner-scoped saved routes; optional `page` / `limit` |
 | DELETE | `/api/v1/saved-routes/:routeId` | Remove a saved Route for the current passenger |

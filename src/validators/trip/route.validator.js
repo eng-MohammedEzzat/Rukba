@@ -2,6 +2,7 @@
 
 const { z } = require('../../config/zod');
 const { CURRENCIES } = require('../../constants/enums');
+const { isValidRouteGeometry } = require('../../utils/trip/routeGeometry');
 
 const objectId = z
   .string()
@@ -12,6 +13,17 @@ const listRoutesSchema = z.object({
   destination: z.string().trim().min(1).max(120).optional(),
 });
 
+const mapGeometrySchema = z
+  .object({
+    type: z.literal('LineString'),
+    coordinates: z.array(z.tuple([z.number(), z.number()])).min(2).max(2000),
+  })
+  .strict()
+  .nullable()
+  .refine((value) => isValidRouteGeometry(value), {
+    message: 'هندسة الخط غير صالحة',
+  });
+
 const routeFieldsSchema = {
   origin: z.string().trim().min(1).max(120),
   destination: z.string().trim().min(1).max(120),
@@ -20,6 +32,7 @@ const routeFieldsSchema = {
   estimatedDurationMinutes: z.number().int().min(1),
   lineLabel: z.string().trim().min(1).max(40).nullable(),
   distanceMeters: z.number().int().min(1).nullable(),
+  mapGeometry: mapGeometrySchema,
   isActive: z.boolean(),
 };
 
@@ -32,6 +45,7 @@ const createRoutesSchema = z
     currency: routeFieldsSchema.currency.optional(),
     lineLabel: routeFieldsSchema.lineLabel.optional(),
     distanceMeters: routeFieldsSchema.distanceMeters.optional(),
+    mapGeometry: routeFieldsSchema.mapGeometry.optional(),
     isActive: routeFieldsSchema.isActive.optional(),
   })
   .strict();
@@ -45,6 +59,7 @@ const updateRouteSchema = z
     estimatedDurationMinutes: routeFieldsSchema.estimatedDurationMinutes.optional(),
     lineLabel: routeFieldsSchema.lineLabel.optional(),
     distanceMeters: routeFieldsSchema.distanceMeters.optional(),
+    mapGeometry: routeFieldsSchema.mapGeometry.optional(),
     isActive: routeFieldsSchema.isActive.optional(),
   })
   .strict()
