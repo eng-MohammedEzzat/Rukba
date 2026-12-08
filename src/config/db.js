@@ -1,7 +1,6 @@
 'use strict';
 
 const mongoose = require('mongoose');
-const env = require('./env');
 
 const MAX_RETRIES = 5;
 const RETRY_DELAY_MS = 2000;
@@ -13,9 +12,14 @@ async function connectDb(attempt = 1) {
     return mongoose.connection;
   }
 
+  const mongodbUri = process.env.MONGODB_URI;
+  if (!mongodbUri || !String(mongodbUri).trim()) {
+    throw new Error('Missing required environment variable: MONGODB_URI');
+  }
+
   try {
     mongoose.set('strictQuery', true);
-    await mongoose.connect(env.mongodbUri);
+    await mongoose.connect(mongodbUri.trim());
     isConnected = true;
     return mongoose.connection;
   } catch (err) {

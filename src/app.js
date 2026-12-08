@@ -3,13 +3,12 @@
 const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
-const env = require('./config/env');
 const routes = require('./routes');
 const { healthHandler } = require('./controllers/health.controller');
 const { notFoundHandler, errorHandler } = require('./middlewares/shared/error.middleware');
 
 const app = express();
-if (env.trustProxy) {
+if (String(process.env.TRUST_PROXY || 'false').toLowerCase() === 'true') {
   app.set('trust proxy', 1);
 }
 

@@ -1,6 +1,5 @@
 'use strict';
 
-const env = require('../../config/env');
 const { Wallet, WalletTransaction } = require('../../models');
 const ApiError = require('../../utils/shared/ApiError');
 const { parsePagination, paginationMeta } = require('../../utils/shared/pagination');
@@ -111,10 +110,11 @@ async function ensureWallet(userId, ownerRole, session) {
   const wallet = result.value;
   const inserted = Boolean(result.lastErrorObject?.upserted);
 
-  if (inserted && ownerRole === 'passenger' && env.walletInitialBalanceMinor > 0) {
+  const initialBalanceMinor = Number(process.env.WALLET_INITIAL_BALANCE_MINOR || 0);
+  if (inserted && ownerRole === 'passenger' && initialBalanceMinor > 0) {
     const credited = await recordChange(wallet._id, {
       userId,
-      amountMinor: env.walletInitialBalanceMinor,
+      amountMinor: initialBalanceMinor,
       direction: 'credit',
       type: 'initial_balance',
       session,

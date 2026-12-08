@@ -17,32 +17,14 @@ function changePassword(role) {
   });
 }
 
-function resetPassword(role) {
-  return asyncHandler(async (req, res) => {
-    const reset = await passwordService.resetPassword(role, req.body, clientMetadata(req));
-    return apiResponse(res, { message: 'تمت إعادة تعيين كلمة المرور', data: reset });
-  });
-}
-
 function resetPasswordWithOtp(role) {
   return asyncHandler(async (req, res) => {
-    const reset = await passwordService.resetPasswordWithOtp(role, req.body, clientMetadata(req));
+    const reset = await passwordService.resetPasswordWithOtp(role, req.body);
     return apiResponse(res, { message: 'تمت إعادة تعيين كلمة المرور', data: reset });
   });
 }
-
-const issueDriverResetCode = asyncHandler(async (req, res) => {
-  const issued = await passwordService.issueResetCode(req.user._id, req.params.driverId);
-  return apiResponse(res, {
-    statusCode: 201,
-    message: 'تم إنشاء رمز إعادة تعيين كلمة المرور',
-    data: issued,
-  });
-});
 
 module.exports = {
   changePassword,
-  resetPassword,
   resetPasswordWithOtp,
-  issueDriverResetCode,
 };

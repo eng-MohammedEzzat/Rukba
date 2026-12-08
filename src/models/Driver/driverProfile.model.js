@@ -120,6 +120,13 @@ const driverProfileSchema = new mongoose.Schema(
       min: 0,
       validate: { validator: Number.isSafeInteger, message: 'totalTrips must be a safe integer' },
     },
+    opFence: {
+      type: Number,
+      default: 0,
+      min: 0,
+      validate: { validator: Number.isSafeInteger, message: 'opFence must be a safe integer' },
+      select: false,
+    },
   },
   { timestamps: true }
 );

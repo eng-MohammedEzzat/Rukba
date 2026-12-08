@@ -4,7 +4,6 @@ const crypto = require('crypto');
 const { User, RefreshToken } = require('../../models');
 const ApiError = require('../../utils/shared/ApiError');
 const roleApiError = require('../../utils/auth/roleApiError');
-const env = require('../../config/env');
 const { runInTransaction } = require('../../utils/shared/runInTransaction');
 const { createRefreshToken, hashToken, signAccessToken } = require('../../utils/auth/tokens');
 
@@ -70,9 +69,9 @@ async function createRoleSession(userId, role, meta = {}) {
 async function persistRoleSession(userId, role, meta, refresh, familyId, session) {
   const currentUser = await User.findOneAndUpdate(
     accountFilter(userId, role, true),
-    { $inc: { authRevision: 1 } },
+    { $inc: { sessionGuard: 1 } },
     writeOptions(session, { returnDocument: 'after' })
-  );
+  ).select('+authRevision');
   if (!currentUser) {
     throw roleApiError(401, 'بيانات الدخول غير صحيحة', 'INVALID_CREDENTIALS');
   }
@@ -87,7 +86,7 @@ function tokenPair(refresh, user) {
   return {
     accessToken: signAccessToken(user),
     refreshToken: refresh.raw,
-    expiresIn: env.jwtAccessExpires,
+    expiresIn: process.env.JWT_ACCESS_EXPIRES || '15m',
   };
 }
 
@@ -102,7 +101,7 @@ async function findRoleToken(tokenHash, role, session, now, includeRevoked = fal
 async function incrementSessionGuard(userId, role, session, activeOnly = true) {
   const guard = await User.updateOne(
     accountFilter(userId, role, activeOnly),
-    { $inc: { authRevision: 1 } },
+    { $inc: { sessionGuard: 1 } },
     writeOptions(session)
   );
   return guard.matchedCount === 1;
@@ -135,9 +134,9 @@ async function persistRoleRotation(rawToken, role, meta, refresh, now, session) 
 async function activeRoleUser(userId, role, session) {
   const user = await User.findOneAndUpdate(
     accountFilter(userId, role, true),
-    { $inc: { authRevision: 1 } },
+    { $inc: { sessionGuard: 1 } },
     writeOptions(session, { returnDocument: 'after' })
-  );
+  ).select('+authRevision');
   if (!user) {
     throw roleApiError(401, 'رمز التجديد غير صالح أو منتهي الصلاحية', 'INVALID_REFRESH_TOKEN');
   }
@@ -197,7 +196,12 @@ async function revokeAllRoleSessions(userId, role) {
 }
 
 async function revokeAllInTransaction(userId, role, now, session) {
-  if (!(await incrementSessionGuard(userId, role, session))) {
+  const guard = await User.updateOne(
+    accountFilter(userId, role, true),
+    { $inc: { sessionGuard: 1, authRevision: 1 } },
+    writeOptions(session)
+  );
+  if (guard.matchedCount !== 1) {
     throw new ApiError(401, 'الحساب الحالي غير متاح.');
   }
   await RefreshToken.updateMany(

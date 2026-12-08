@@ -1,7 +1,6 @@
 'use strict';
 
 const { v2: cloudinary } = require('cloudinary');
-const env = require('../../config/env');
 const ApiError = require('./ApiError');
 
 let configured = false;
@@ -9,7 +8,10 @@ let configured = false;
 function ensureConfigured() {
   if (configured) return;
 
-  if (!env.cloudinaryCloudName || !env.cloudinaryApiKey || !env.cloudinaryApiSecret) {
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME || '';
+  const apiKey = process.env.CLOUDINARY_API_KEY || '';
+  const apiSecret = process.env.CLOUDINARY_API_SECRET || '';
+  if (!cloudName || !apiKey || !apiSecret) {
     throw new ApiError(
       500,
       'خدمة رفع الصور (Cloudinary) غير مهيّأة. يرجى ضبط CLOUDINARY_CLOUD_NAME و CLOUDINARY_API_KEY و CLOUDINARY_API_SECRET.'
@@ -17,9 +19,9 @@ function ensureConfigured() {
   }
 
   cloudinary.config({
-    cloud_name: env.cloudinaryCloudName,
-    api_key: env.cloudinaryApiKey,
-    api_secret: env.cloudinaryApiSecret,
+    cloud_name: cloudName,
+    api_key: apiKey,
+    api_secret: apiSecret,
     secure: true,
   });
   configured = true;

@@ -1,7 +1,6 @@
 'use strict';
 
 const { parsePhoneNumberFromString } = require('libphonenumber-js');
-const env = require('../../config/env');
 const ApiError = require('../shared/ApiError');
 
 function normalizePhone(rawPhone) {
@@ -11,7 +10,8 @@ function normalizePhone(rawPhone) {
     candidate = `+${candidate.slice(2)}`;
   }
 
-  const parsed = parsePhoneNumberFromString(candidate, env.defaultPhoneRegion);
+  const region = (process.env.DEFAULT_PHONE_REGION || 'PS').toUpperCase();
+  const parsed = parsePhoneNumberFromString(candidate, region);
   if (!parsed || !parsed.isValid()) {
     throw new ApiError(400, 'رقم الهاتف غير صالح', { field: 'phone' });
   }

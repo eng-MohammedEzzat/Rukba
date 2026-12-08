@@ -3,9 +3,28 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const QRCode = require('qrcode');
-const env = require('../../config/env');
 const ApiError = require('../shared/ApiError');
 const { hashToken } = require('../auth/tokens');
+
+function qrSecret() {
+  const secret = process.env.QR_SECRET;
+  if (!secret || !String(secret).trim()) {
+    throw new Error('Missing required environment variable: QR_SECRET');
+  }
+  return secret.trim();
+}
+
+function qrTtlMinutes() {
+  const raw = process.env.QR_TTL_MINUTES;
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return 1440;
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || !Number.isFinite(n)) {
+    throw new Error('QR_TTL_MINUTES must be a finite non-negative integer');
+  }
+  return n;
+}
 
 function buildQrPayload({
   ticketId,
@@ -38,7 +57,7 @@ function buildQrPayload({
   return payload;
 }
 
-function computeQrDeadline(issuedAt = new Date(), ttlMinutes = env.qrTtlMinutes) {
+function computeQrDeadline(issuedAt = new Date(), ttlMinutes = qrTtlMinutes()) {
   const issuedMs = new Date(issuedAt).getTime();
   const ttlMs = ttlMinutes * 60 * 1000;
   return new Date(issuedMs + ttlMs);
@@ -59,7 +78,7 @@ function signQrToken(claims) {
   const payload = buildQrPayload(claims);
   const token = jwt.sign(
     { ...payload, typ: 'qr', jti },
-    env.qrSecret,
+    qrSecret(),
     { expiresIn: expiresInSeconds }
   );
 
@@ -107,7 +126,7 @@ function verifyPresentedQrToken(token) {
 
   let decoded;
   try {
-    decoded = jwt.verify(token, env.qrSecret, { ignoreExpiration: true });
+    decoded = jwt.verify(token, qrSecret(), { ignoreExpiration: true });
   } catch {
     throw invalidQr();
   }

@@ -4,7 +4,6 @@ const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { User, RefreshToken } = require('../../models');
 const ApiError = require('../../utils/shared/ApiError');
-const env = require('../../config/env');
 const { toPublicUser, cleanupImageBestEffort } = require('../shared/user.service');
 const { uploadUserImage } = require('../../utils/shared/cloudinary');
 const { normalizePhone } = require('../../utils/auth/phone');
@@ -14,10 +13,7 @@ const {
   createRefreshToken,
   hashToken,
 } = require('../../utils/auth/tokens');
-const {
-  reserveAttempt,
-  completeAttempt,
-} = require('./authThrottle.service');
+const { runInTransaction } = require('../../utils/shared/runInTransaction');
 const { withRoleFilter } = require('./session.service');
 const {
   initialPhoneVerified,
@@ -25,10 +21,16 @@ const {
   phoneNotVerifiedError,
 } = require('./phoneVerification.service');
 
+async function userForAccessToken(user) {
+  const withRevision = await User.findById(user._id).select('+authRevision');
+  if (!withRevision) {
+    return user;
+  }
+  return withRevision;
+}
 
-
-const issueTokenPair=async  (user, meta)=> {
-  const accessToken = signAccessToken(user);
+const issueTokenPair = async (user, meta) => {
+  const accessToken = signAccessToken(await userForAccessToken(user));
   const refresh = createRefreshToken();
 
   await RefreshToken.create({
@@ -43,12 +45,12 @@ const issueTokenPair=async  (user, meta)=> {
   return {
     accessToken,
     refreshToken: refresh.raw,
-    expiresIn: env.jwtAccessExpires,
+    expiresIn: process.env.JWT_ACCESS_EXPIRES || '15m',
   };
-}
+};
 
-const registerPassenger = async (input, meta, imageFile)=> {
-  const { phone, username, password, fullName} = input;
+const registerPassenger = async (input, meta, imageFile) => {
+  const { phone, username, password, fullName } = input;
   const normalizedPhone = normalizePhone(phone);
   const usernameNormalized = normalizeUsername(username);
 
@@ -103,65 +105,43 @@ const registerPassenger = async (input, meta, imageFile)=> {
     phoneVerification,
     ...tokens,
   };
-}
+};
 
-const loginPassenger= async ({ username, password }, meta = {})=> {
-  const ipKey = `ip:${meta.ip || 'unknown'}`;
-  const restrictionKeys = [{ key: ipKey, scope: 'ip' }];
+const loginPassenger = async ({ username, password }, meta = {}) => {
+  let user = await User.findOne({
+    usernameNormalized: normalizeUsername(username),
+  }).select('+passwordHash');
 
-  let user = null;
-    user = await User.findOne({
-      usernameNormalized: normalizeUsername(username),
-    }).select('+passwordHash');
-  
   if (user?.isDeleted) {
     user = null;
   }
 
-  if (user) {
-    restrictionKeys.push({ key: `acct:${user._id}`, scope: 'account' });
+  if (!user) {
+    throw new ApiError(401, 'بيانات الدخول غير صحيحة');
   }
 
-  const reservations = await reserveAttempt(restrictionKeys);
-  const accountKey = user ? `acct:${user._id}` : null;
-  let failedCredentials = !user;
-  let activePassenger = false;
-  try {
-    if (!user) {
-      throw new ApiError(401, 'بيانات الدخول غير صحيحة');
-    }
+  const passwordMatches = await bcrypt.compare(password, user.passwordHash);
+  if (!passwordMatches) {
+    throw new ApiError(401, 'بيانات الدخول غير صحيحة');
+  }
 
-    const passwordMatches = await bcrypt.compare(password, user.passwordHash);
-    if (!passwordMatches) {
-      failedCredentials = true;
-      throw new ApiError(401, 'بيانات الدخول غير صحيحة');
-    }
+  if (user.role !== 'passenger') {
+    throw new ApiError(403, 'يمكن لحسابات الركاب فقط تسجيل الدخول من هنا');
+  }
 
-    if (user.role !== 'passenger') {
-      throw new ApiError(403, 'يمكن لحسابات الركاب فقط تسجيل الدخول من هنا');
-    }
+  if (user.status !== 'active') {
+    throw new ApiError(403, 'الحساب غير مفعّل');
+  }
 
-    if (user.status !== 'active') {
-      throw new ApiError(403, 'الحساب غير مفعّل');
-    }
-
-    if (!user.phoneVerified) {
-      throw phoneNotVerifiedError(user);
-    }
-
-    activePassenger = true;
-  } finally {
-    await completeAttempt(reservations, {
-      failed: failedCredentials,
-      accountKey: activePassenger ? accountKey : null,
-    });
+  if (!user.phoneVerified) {
+    throw phoneNotVerifiedError(user);
   }
 
   const tokens = await issueTokenPair(user, meta);
   return { user: toPublicUser(user), ...tokens };
-}
+};
 
-const refreshTokens=async  (rawRefreshToken, meta)=> {
+const refreshTokens = async (rawRefreshToken, meta) => {
   const tokenHash = hashToken(rawRefreshToken);
   const stored = await RefreshToken.findOneAndUpdate(
     withRoleFilter(
@@ -187,21 +167,30 @@ const refreshTokens=async  (rawRefreshToken, meta)=> {
   }
 
   return issueTokenPair(user, meta);
-}
+};
 
-const logout=async  (rawRefreshToken)=> {
+const logout = async (rawRefreshToken) => {
   const tokenHash = hashToken(rawRefreshToken);
   await RefreshToken.deleteOne(withRoleFilter({ tokenHash }, 'passenger'));
   return { revoked: true };
-}
+};
 
-const logoutAll=async  (userId)=> {
-  await RefreshToken.updateMany(
-    withRoleFilter({ user: userId, revokedAt: null }, 'passenger'),
-    { $set: { revokedAt: new Date() } }
-  );
+const logoutAll = async (userId) => {
+  const at = new Date();
+  await runInTransaction(async (session) => {
+    await User.updateOne(
+      { _id: userId, role: 'passenger' },
+      { $inc: { authRevision: 1 } },
+      { session }
+    );
+    await RefreshToken.updateMany(
+      withRoleFilter({ user: userId, revokedAt: null }, 'passenger'),
+      { $set: { revokedAt: at } },
+      { session }
+    );
+  });
   return { revokedAll: true };
-}
+};
 
 module.exports = {
   registerPassenger,

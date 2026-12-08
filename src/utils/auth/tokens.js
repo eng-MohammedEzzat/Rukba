@@ -2,10 +2,22 @@
 
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
-const env = require('../../config/env');
 
 function hashToken(rawToken) {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
+function authRevisionOf(user) {
+  const value = user?.authRevision;
+  return Number.isSafeInteger(value) ? value : 0;
+}
+
+function jwtAccessSecret() {
+  const secret = process.env.JWT_ACCESS_SECRET;
+  if (!secret || !String(secret).trim()) {
+    throw new Error('Missing required environment variable: JWT_ACCESS_SECRET');
+  }
+  return secret.trim();
 }
 
 function signAccessToken(user) {
@@ -14,14 +26,15 @@ function signAccessToken(user) {
       sub: String(user._id),
       role: user.role,
       typ: 'access',
+      arv: authRevisionOf(user),
     },
-    env.jwtAccessSecret,
-    { expiresIn: env.jwtAccessExpires }
+    jwtAccessSecret(),
+    { expiresIn: process.env.JWT_ACCESS_EXPIRES || '15m' }
   );
 }
 
 function verifyAccessToken(token) {
-  const payload = jwt.verify(token, env.jwtAccessSecret);
+  const payload = jwt.verify(token, jwtAccessSecret());
   if (payload.typ !== 'access') {
     const err = new Error('Invalid access token');
     err.name = 'JsonWebTokenError';
@@ -30,9 +43,15 @@ function verifyAccessToken(token) {
   return payload;
 }
 
+function accessTokenMatchesRevision(payload, user) {
+  return Number.isSafeInteger(payload?.arv) && payload.arv === authRevisionOf(user);
+}
+
 function createRefreshToken() {
   const raw = crypto.randomBytes(48).toString('hex');
-  const expiresAt = new Date(Date.now() + parseDurationMs(env.jwtRefreshExpires));
+  const expiresAt = new Date(
+    Date.now() + parseDurationMs(process.env.JWT_REFRESH_EXPIRES || '7d')
+  );
   return { raw, tokenHash: hashToken(raw), expiresAt };
 }
 
@@ -56,7 +75,9 @@ function parseDurationMs(value) {
 
 module.exports = {
   hashToken,
+  authRevisionOf,
   signAccessToken,
   verifyAccessToken,
+  accessTokenMatchesRevision,
   createRefreshToken,
 };

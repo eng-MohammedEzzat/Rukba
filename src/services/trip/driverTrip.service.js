@@ -44,18 +44,26 @@ function exactFilter(value) {
 }
 
 async function eligibleInSession(driverId, session) {
-  const user = await User.findById(driverId).select('+authRevision').session(session);
-  const profile = await DriverProfile.findOne({ user: driverId }).session(session);
+  const user = await User.findById(driverId).session(session);
+  const profile = await DriverProfile.findOne({ user: driverId })
+    .select('+opFence')
+    .session(session);
   if (!isEligibleDriver(user, profile)) {
     throw new ApiError(403, 'السائق غير مؤهل للعمل حاليًا', { code: 'DRIVER_INELIGIBLE' });
   }
-  if (!Number.isSafeInteger(user.authRevision) || user.authRevision >= MAX_SAFE) {
+  const fence = Number.isSafeInteger(profile.opFence) ? profile.opFence : 0;
+  if (fence >= MAX_SAFE) {
     throw conflict('TRIP_STATE_CONFLICT', 'تعذّر التحقق من صلاحية السائق');
   }
-  const fenced = await User.updateOne(
-    { _id: driverId, role: 'driver', status: 'active', isDeleted: { $ne: true },
-      authRevision: user.authRevision },
-    { $inc: { authRevision: 1 } }, { session }
+  const fenced = await DriverProfile.updateOne(
+    {
+      _id: profile._id,
+      user: driverId,
+      verificationStatus: 'verified',
+      $or: [{ opFence: fence }, ...(fence === 0 ? [{ opFence: { $exists: false } }] : [])],
+    },
+    { $inc: { opFence: 1 } },
+    { session }
   );
   if (fenced.matchedCount !== 1) {
     throw new ApiError(403, 'السائق غير مؤهل للعمل حاليًا', { code: 'DRIVER_INELIGIBLE' });

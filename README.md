@@ -64,7 +64,8 @@ npm run smoke
 ## Tests
 
 ```bash
-npm run test:unit   # Jest — validators, tokens, phone/username, throttle helpers
+npm run test:regression # Self-contained auth/session regressions with a disposable Mongo replica set
+npm run test:unit   # Jest — validators, tokens, phone/username helpers
 npm run test:e2e    # Playwright API — isolated Passenger and Driver API suites
 npm test            # unit then e2e
 ```
@@ -73,41 +74,97 @@ E2E starts a one-node MongoDB replica set in memory by default and uses the `ruk
 
 E2E substitutes disposable image URLs for Cloudinary uploads; a real-provider smoke check is separate from the deterministic suite.
 
-## Passenger auth
+## Auth API
 
-Phone numbers may be entered in local Palestinian form (`0599…`) or international form (`+970599…`). The API stores and compares **E.164**. Usernames are matched case-insensitively; the chosen display spelling is preserved. Repeated failed sign-ins are throttled per account and per source IP (`429` with `data.retryAfterSeconds` and a `Retry-After` header). Limits never change account `status`.
+Auth uses short-lived access JWTs plus rotating refresh tokens. Send the access token as `Authorization: Bearer <accessToken>`. Role is fixed per route group (`passenger`, `driver`, or `admin`); a token for one role cannot call another role’s endpoints.
 
-| Method | Path | Notes |
-|--------|------|--------|
-| POST | `/api/v1/auth/register` | Creates passenger; returns user + `phoneVerification`, no tokens until the phone is verified |
-| POST | `/api/v1/auth/register/verify-phone` | `{ "phone", "code" }`; marks the phone verified, then log in |
-| POST | `/api/v1/auth/login` | `{ "username", "password" }` only; passengers only; temporary `429` lockouts |
-| POST | `/api/v1/auth/password/forgot/reset` | `{ "phone", "code", "newPassword" }`; `code` is the fixed OTP |
-| POST | `/api/v1/auth/refresh` | Body `{ "refreshToken" }`; each token succeeds at most once |
-| POST | `/api/v1/auth/logout` | Body `{ "refreshToken" }` |
-| POST | `/api/v1/auth/logout-all` | Bearer access token |
-| GET | `/api/v1/profile` | Bearer access token |
-| PATCH | `/api/v1/profile` | Update `fullName`, `username`, and/or multipart `image` together (all-or-nothing) |
+Phone numbers may be entered in local Palestinian form (`0599…`) or international form (`+970599…`). The API stores and compares **E.164**. Usernames are matched case-insensitively; the chosen display spelling is preserved.
 
-Auth-related environment variables (see `.env.example`):
+### Tokens and sessions
 
-```text
-TRUST_PROXY=false
-DEFAULT_PHONE_REGION=PS
-AUTH_FAIL_ACCOUNT_MAX=5
-AUTH_FAIL_ACCOUNT_LOCK_MS=900000
-AUTH_FAIL_IP_MAX=20
-AUTH_FAIL_IP_LOCK_MS=900000
-AUTH_FAIL_WINDOW_MS=900000
+Successful login / refresh / password-change responses return:
+
+```json
+{ "accessToken": "...", "refreshToken": "...", "expiresIn": "15m" }
 ```
 
-Set `TRUST_PROXY=true` only when the API sits behind a reverse proxy so `req.ip` is the client address.
+(`expiresIn` mirrors `JWT_ACCESS_EXPIRES`.)
+
+| Token | Lifetime | Notes |
+|-------|----------|--------|
+| Access JWT | `JWT_ACCESS_EXPIRES` (default `15m`) | Payload includes `sub`, `role`, `typ: "access"`, and `arv` (`authRevision`) |
+| Refresh | `JWT_REFRESH_EXPIRES` (default `7d`) | Stored hashed; each refresh token succeeds at most once (rotation) |
+
+**Session invalidation**
+
+- `logout` revokes that refresh token (or Driver/admin session family). The current access token may still work until expiry unless a revision bump also occurred.
+- `logout-all`, password change, and password reset bump `authRevision` and revoke refresh tokens. Access tokens with a stale `arv` are rejected immediately (`401`).
+- Login, refresh, ordinary logout, application review, and trip operations preserve other devices' access tokens. Transaction coordination uses a separate internal counter.
+- After upgrading from tokens without `arv`, existing access tokens receive `401`. Renew with a valid refresh token or sign in again.
+- Driver/admin login and refresh also bump `authRevision`, so prior access tokens for that account stop working after a new session is issued.
+
+Protected routes require a valid Bearer access token whose `arv` matches the user and whose `role` matches the route.
+
+### Auth environment variables
+
+Read from `process.env` (see `.env.example`):
+
+```text
+JWT_ACCESS_SECRET=...          # required — signs access JWTs
+JWT_REFRESH_SECRET=...         # in .env.example; refresh tokens are opaque hashes (not JWT-signed)
+JWT_ACCESS_EXPIRES=15m
+JWT_REFRESH_EXPIRES=7d
+TRUST_PROXY=false              # true only behind a reverse proxy so req.ip is the client
+DEFAULT_PHONE_REGION=PS
+PHONE_VERIFICATION_ENABLED=true
+FIXED_OTP_CODE=111111          # 6 digits; phone verify + forgot-password OTP
+```
 
 ### Phone verification
 
 No SMS is sent. Phone verification and forgot-password reset both accept one fixed 6-digit OTP, `FIXED_OTP_CODE` (default `111111`). Anyone who knows it can verify any phone or reset any password by phone, so treat it as a development-only shortcut.
 
-Passenger and Driver self-registration creates the account with `phoneVerified: false`. The response carries `phoneVerification: { "required": true }`. Login with the correct password is refused with `403 PHONE_NOT_VERIFIED` (with `data.phone`) until `POST …/register/verify-phone` succeeds with the fixed OTP. Wrong codes count toward the per-account and per-IP sign-in throttle. Accounts created any other way (seeds, existing data, admins) count as verified. `PHONE_VERIFICATION_ENABLED=false` skips the step.
+Passenger and Driver self-registration creates the account with `phoneVerified: false` when `PHONE_VERIFICATION_ENABLED=true`. The response carries `phoneVerification: { "required": true }`. Login with the correct password is refused with `403 PHONE_NOT_VERIFIED` (with `data.phone`) until `POST …/register/verify-phone` succeeds with the fixed OTP. Accounts created any other way (seeds, existing data, admins) count as verified. `PHONE_VERIFICATION_ENABLED=false` skips the step and marks new self-registrations verified.
+
+### Passenger
+
+| Method | Path | Auth | Body / notes |
+|--------|------|------|----------------|
+| POST | `/api/v1/auth/register` | — | `{ phone, username, password, fullName? }` + optional multipart `image`; returns user + `phoneVerification`; no tokens until verified |
+| POST | `/api/v1/auth/register/verify-phone` | — | `{ phone, code }` |
+| POST | `/api/v1/auth/login` | — | `{ username, password }`; passengers only |
+| POST | `/api/v1/auth/password/forgot/reset` | — | `{ phone, code, newPassword }`; `code` is the fixed OTP; revokes all sessions |
+| POST | `/api/v1/auth/refresh` | — | `{ refreshToken }` |
+| POST | `/api/v1/auth/logout` | — | `{ refreshToken }` |
+| POST | `/api/v1/auth/logout-all` | Bearer passenger | Revokes all passenger refresh sessions and invalidates access tokens |
+| GET | `/api/v1/profile` | Bearer passenger | Current user |
+| PATCH | `/api/v1/profile` | Bearer passenger | `fullName`, `username`, and/or multipart `image` (all-or-nothing) |
+
+### Driver auth
+
+| Method | Path | Auth | Body / notes |
+|--------|------|------|----------------|
+| POST | `/api/v1/driver/auth/register` | — | Signup; pending application + `phoneVerification`; no tokens |
+| POST | `/api/v1/driver/auth/register/verify-phone` | — | `{ phone, code }` |
+| POST | `/api/v1/driver/auth/login` | — | `{ username, password }` |
+| POST | `/api/v1/driver/auth/password/forgot/reset` | — | `{ phone, code, newPassword }`; fixed OTP; revokes all sessions |
+| POST | `/api/v1/driver/auth/refresh` | — | `{ refreshToken }` |
+| POST | `/api/v1/driver/auth/logout` | — | `{ refreshToken }`; revokes that session family |
+| POST | `/api/v1/driver/auth/logout-all` | Bearer driver | Body `{}`; revokes all Driver sessions and invalidates access tokens |
+| PATCH | `/api/v1/driver/auth/password` | Bearer driver | `{ currentPassword, newPassword }`; revokes all sessions; returns a fresh token pair |
+
+### Admin auth
+
+Full reference: [Admin API documentation (English)](docs/admin-apis.en.md).
+
+There is no public admin signup. Provision admins through the trusted operator process.
+
+| Method | Path | Auth | Body / notes |
+|--------|------|------|----------------|
+| POST | `/api/v1/admin/auth/login` | — | `{ username, password }` |
+| POST | `/api/v1/admin/auth/refresh` | — | `{ refreshToken }` |
+| POST | `/api/v1/admin/auth/logout` | — | `{ refreshToken }` |
+| POST | `/api/v1/admin/auth/logout-all` | Bearer admin | Body `{}`; revokes all admin sessions and invalidates access tokens |
 
 ### Migration
 
@@ -143,42 +200,44 @@ Driver/admin seed accounts get **403** on passenger login.
 
 ## Driver access and admin review
 
-Driver phase D1 provides public Driver signup, fixed-role Driver/admin login, role-scoped refresh/logout, Driver profile read/name edit, and admin application review. New signups create an active Driver account with a pending immutable application and receive no tokens. Only a trusted admin can approve or reject an application. There is no public admin signup route. Provision admin accounts through the existing trusted operator process.
+Driver phase D1 adds Driver profile, admin application review, and related admin catalog routes. Auth endpoints for Driver and admin are listed under [Auth API](#auth-api). New Driver signups create an active account with a pending immutable application and receive no tokens until an admin approves (and the phone is verified when required).
 
 | Method | Path | Notes |
 |--------|------|--------|
-| POST | `/api/v1/driver/auth/register` | Driver signup; returns pending profile + `phoneVerification`, no tokens |
-| POST | `/api/v1/driver/auth/register/verify-phone` | `{ "phone", "code" }`; required before the first Driver login |
-| POST | `/api/v1/driver/auth/login` | Driver-only login with `{ "username", "password" }` |
-| POST | `/api/v1/driver/auth/password/forgot/reset` | `{ "phone", "code", "newPassword" }`; `code` is the fixed OTP |
-| POST | `/api/v1/driver/auth/refresh` | Rotate a Driver refresh token |
-| POST | `/api/v1/driver/auth/logout` | Revoke one Driver session family |
-| POST | `/api/v1/driver/auth/logout-all` | Revoke all Driver refresh sessions; Driver bearer token required |
-| PATCH | `/api/v1/driver/auth/password` | `{ "currentPassword", "newPassword" }`; Driver bearer token required; signs out every session and returns a fresh token pair |
-| POST | `/api/v1/driver/auth/password/reset` | `{ "phone" \| "username", "code", "newPassword" }`; public; uses an admin-issued reset code and signs out every session |
 | GET | `/api/v1/notifications` | Own notifications, newest first (Driver or passenger token) |
 | PATCH | `/api/v1/notifications/:notificationId/read` | Mark one own notification read |
 | GET/PATCH | `/api/v1/driver/profile` | Read own profile / update `fullName`, `username`, or `image` (multipart); phone, ID, license, and vehicle stay locked |
-| POST | `/api/v1/admin/auth/login` | Admin-only login |
-| POST | `/api/v1/admin/auth/refresh` | Rotate an admin refresh token |
-| POST | `/api/v1/admin/auth/logout` | Revoke one admin session family |
-| POST | `/api/v1/admin/auth/logout-all` | Revoke all admin refresh sessions; admin bearer token required |
 | GET | `/api/v1/admin/driver-applications` | List pending applications |
 | GET | `/api/v1/admin/driver-applications/:applicationId` | Read an application and its decision |
 | POST | `/api/v1/admin/driver-applications/:applicationId/decision` | Approve or reject once |
-| POST | `/api/v1/admin/drivers/:driverId/password-reset` | No body; issues a one-time Driver reset code (`201`) |
 | GET | `/api/v1/admin/routes` | All routes, including inactive; optional pagination, origin, destination, `isActive`, and search filters |
 | GET | `/api/v1/admin/routes/:routeId` | Read one route including admin-only lifecycle fields |
 | POST | `/api/v1/admin/routes` | Create a route; origin, destination, fare, and estimated duration are required (`201`) |
 | PATCH | `/api/v1/admin/routes/:routeId` | Update route details or active status; does not delete route history |
 
+### Admin dashboard and user lookup
+
+All three endpoints require `Authorization: Bearer <admin accessToken>`.
+
+| Method | Endpoint | Response data |
+|--------|----------|---------------|
+| GET | `/api/v1/admin/dashboard` | `{ users: { total, passengers, drivers, admins }, pendingDriverApplications, activeTrips }` |
+| GET | `/api/v1/admin/users` | `{ users, pagination: { page, limit, total, totalPages } }` |
+| GET | `/api/v1/admin/users/:userId` | `{ user }`; missing/deleted user: `404 USER_NOT_FOUND`; malformed ID: `400 VALIDATION_FAILED` |
+
+User list query parameters: `page` (default 1, maximum 100000), `limit` (default 20, maximum 50), optional `role=passenger|driver|admin`, `status=active|suspended`, and `search` (1–120 characters after trimming). Search is a literal case-insensitive substring across full name, username and stored phone number. Results sort by `createdAt` descending, then `_id` descending. Unknown query parameters are rejected.
+
+User records contain only `id`, `phone`, `phoneVerified`, `username`, `fullName`, `image: { url }`, `role`, `status`, `createdAt`, and `updatedAt`. For legacy accounts without `phoneVerified`, it defaults to `true`, matching the User model. Image URL is `null` when absent. Password hashes, device tokens, image storage IDs and authentication revision are excluded.
+
+Both user lookup endpoints and dashboard user counts exclude `isDeleted=true` or `status=deleted` accounts; suspended users remain included. Dashboard pending applications use the same eligibility rules as `/api/v1/admin/driver-applications`. Active trips have `status=boarding|in_progress` and are not soft-deleted. Dashboard metrics are independent current reads, not one shared snapshot across collections. User lists and their totals are also independent reads and can change during concurrent account updates.
+
+Example: `GET /api/v1/admin/users?role=driver&status=active&search=ahmad&page=1&limit=20`.
+
 ### Driver password recovery
 
-A Driver who forgets their password can reset it with the fixed OTP (`/driver/auth/password/forgot/reset`, see Phone verification), or contact support: an admin calls `POST /admin/drivers/:driverId/password-reset`, and the admin passes the returned code to the Driver out of band.
+A Driver who forgets their password can reset it with the fixed OTP (`POST /api/v1/driver/auth/password/forgot/reset`, see Phone verification).
 
-- The response is `{ "driver", "code", "expiresAt" }`. The 8-digit code expires after 15 minutes and is stored only as a hash. Issuing a new code replaces the previous one.
-- `POST /driver/auth/password/reset` accepts the code once. After 5 wrong codes the code stops working and the admin must issue a new one. Every failure (unknown account, wrong, expired, used, or exhausted code) returns the same `400 INVALID_RESET_CODE`. Attempts are also rate-limited per IP and per account (`429 TOO_MANY_ATTEMPTS`).
-- A successful change or reset sets the new password, clears any pending reset code, and revokes every refresh token. Access tokens that were already issued are not revoked and stay valid until they expire (`JWT_ACCESS_EXPIRES`, about 15 minutes). `PATCH /driver/auth/password` then returns `{ "accessToken", "refreshToken", "expiresIn" }` so the current device stays signed in. Wrong current password returns `400 INVALID_CURRENT_PASSWORD`, and reusing the current password returns `400 PASSWORD_UNCHANGED`.
+- A successful change or reset sets the new password, revokes every refresh token, and bumps `authRevision` so existing access tokens are rejected immediately. `PATCH /api/v1/driver/auth/password` returns `{ "accessToken", "refreshToken", "expiresIn" }` so the current device stays signed in. Wrong current password returns `400 INVALID_CURRENT_PASSWORD`; reusing the current password returns `400 PASSWORD_UNCHANGED`.
 - New passwords must be 8–128 characters.
 
 ### Driver notifications
@@ -341,7 +400,6 @@ Every error keeps the usual envelope, and `data.code` is always present. Clients
 ```
 
 - **Validation failures** (`400`) return `"code": "VALIDATION_FAILED"` and `"errors": [{ "path": "newPassword", "message": "..." }]`.
-- **Too many attempts** (`429`) return `"code": "TOO_MANY_ATTEMPTS"`, `"retryAfterSeconds"`, and a matching `Retry-After` header.
 - Some errors add extra fields next to `code`; for example, `TICKET_ALREADY_USED` includes `display`.
 - If the service doesn't give a specific code, it comes from the status: `400 BAD_REQUEST`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT`, `500 INTERNAL_ERROR`, `503 TEMPORARILY_UNAVAILABLE`. A duplicate-key write returns `DUPLICATE`, and a rejected file upload returns `INVALID_UPLOAD`.
 - `500` errors never include internal details.
@@ -352,7 +410,7 @@ Specific codes by area:
 |------|-------|
 | Login and sessions | `INVALID_CREDENTIALS`, `INVALID_REFRESH_TOKEN`, `IDENTITY_CONFLICT`, `PHONE_NOT_VERIFIED` |
 | Phone verification | `INVALID_VERIFICATION_CODE`, `PHONE_VERIFICATION_NOT_PENDING` |
-| Password | `INVALID_CURRENT_PASSWORD`, `PASSWORD_UNCHANGED`, `INVALID_RESET_CODE`, `DRIVER_NOT_FOUND` |
+| Password | `INVALID_CURRENT_PASSWORD`, `PASSWORD_UNCHANGED`, `INVALID_RESET_CODE` |
 | Applications | `APPLICATION_NOT_FOUND`, `APPLICATION_ALREADY_DECIDED`, `DRIVER_NOT_ELIGIBLE`, `DRIVER_INELIGIBLE` |
 | Routes and runs | `ROUTE_NOT_FOUND`, `ROUTE_ALREADY_EXISTS`, `INVALID_ROUTE_ENDPOINTS`, `TRIP_NOT_FOUND`, `ACTIVE_TRIP_EXISTS`, `TRIP_STATE_CONFLICT`, `OPERATION_KEY_REUSED` |
 | Ticket scan | `INVALID_QR`, `WRONG_ROUTE`, `TICKET_UNAVAILABLE`, `TICKET_ALREADY_USED`, `TICKET_CANCELLED`, `TICKET_EXPIRED`, `VALIDATION_CONFLICT` |
@@ -362,7 +420,7 @@ Specific codes by area:
 ## Notes
 
 - Money fields use integer **agorot** (`fareMinor`, etc.). No payment gateway in v1.
-- Access JWT ~15m (`JWT_ACCESS_EXPIRES`); refresh ~7d (`JWT_REFRESH_EXPIRES`), stored hashed and rotated.
+- Access JWT ~15m (`JWT_ACCESS_EXPIRES`); refresh ~7d (`JWT_REFRESH_EXPIRES`), stored hashed and rotated. Access JWTs carry `arv` (`authRevision`); `logout-all` and password change/reset invalidate them immediately.
 - User `image` defaults to `CLOUDINARY_DEFAULT_IMAGE_URL`.
 - `ActionHistory` records booking, cancellation, scan, receipt, and Driver run events.
 - `Route` catalog: `GET /api/v1/routes` (passenger-authenticated). `Trip` references a `Route`.

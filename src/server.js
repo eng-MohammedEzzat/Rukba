@@ -1,13 +1,16 @@
 'use strict';
 
-const env = require('./config/env');
+const path = require('path');
+require('dotenv').config({ path: path.resolve(process.cwd(), '.env') });
+
 const { connectDb, closeDb } = require('./config/db');
 const app = require('./app');
 
 async function start() {
   await connectDb();
 
-  const server = app.listen(env.port);
+  const port = Number(process.env.PORT) || 3000;
+  const server = app.listen(port);
 
   const shutdown = async () => {
     server.close(async () => {

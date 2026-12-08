@@ -1,7 +1,6 @@
 'use strict';
 
 const mongoose = require('mongoose');
-const env = require('../../config/env');
 const ApiError = require('../../utils/shared/ApiError');
 const isTransientTransactionError = require('../../utils/shared/isTransientTransactionError');
 const {
@@ -150,7 +149,7 @@ async function getEarnings(driverId, query) {
     return runInTransaction((session) => readEarnings(session, driverId, query));
   }
 
-  const deadline = Date.now() + env.driverEarningsBudgetMs;
+  const deadline = Date.now() + Number(process.env.DRIVER_EARNINGS_BUDGET_MS || 2000);
   let attempt = 0;
   while (true) {
     if (Date.now() > deadline) throw unavailable();

@@ -105,7 +105,7 @@ async function getApplication(applicationId) {
 async function incrementAccountGuard(userId, role, session, activeOnly) {
   const updateResult = await User.updateOne(
     accountFilter(userId, role, activeOnly),
-    { $inc: { authRevision: 1 } },
+    { $inc: { sessionGuard: 1 } },
     { session }
   );
   return updateResult.matchedCount === 1;

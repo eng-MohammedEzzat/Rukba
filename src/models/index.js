@@ -11,7 +11,6 @@ const Review = require('./Driver/review.model');
 const Notification = require('./shared/notification.model');
 const SavedRoute = require('./Passenger/savedRoute.model');
 const RefreshToken = require('./auth/refreshToken.model');
-const AuthFailureCounter = require('./auth/authFailureCounter.model');
 const Wallet = require('./wallet/wallet.model');
 const WalletTransaction = require('./wallet/walletTransaction.model');
 
@@ -27,7 +26,6 @@ module.exports = {
   Notification,
   SavedRoute,
   RefreshToken,
-  AuthFailureCounter,
   Wallet,
   WalletTransaction,
 };

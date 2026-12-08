@@ -18,7 +18,6 @@ const {
 const passwordController = require('../../../controllers/auth/password.controller');
 const {
   changePasswordSchema,
-  resetPasswordSchema,
   otpResetPasswordSchema,
 } = require('../../../validators/auth/password.validator');
 const phoneVerificationController = require('../../../controllers/auth/phoneVerification.controller');
@@ -52,11 +51,6 @@ router.patch(
   requireRole('driver'),
   validate(changePasswordSchema),
   passwordController.changePassword('driver')
-);
-router.post(
-  '/password/reset',
-  validate(resetPasswordSchema),
-  passwordController.resetPassword('driver')
 );
 router.post(
   '/password/forgot/reset',
