@@ -81,6 +81,13 @@ function isValidRouteGeometry(value) {
   return true;
 }
 
+function getRouteGeometry(route) {
+  // Explicit null removes a map even when a legacy value remains in storage.
+  return route.geometry !== undefined ? route.geometry : route.mapGeometry ?? null;
+}
+
 module.exports = {
+  isValidPosition,
   isValidRouteGeometry,
+  getRouteGeometry,
 };

@@ -32,6 +32,7 @@ router.use(
 );
 
 router.get('/routes', validate(routeQuerySchema, 'query'), driverTripController.listRoutes);
+router.get('/routes/map', routeMapController.listRouteMaps);
 router.post(
   '/routes/map-search',
   validate(mapSearchBodySchema, 'body'),

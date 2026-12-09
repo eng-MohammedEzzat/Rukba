@@ -26,7 +26,14 @@ const getRouteMap = asyncHandler(async (req, res) => {
   });
 });
 
+const listRouteMaps = asyncHandler(async (_req, res) => {
+  noStore(res);
+  const data = await routeMapService.listRouteMaps();
+  return apiResponse(res, { message: 'تمت العملية بنجاح', data });
+});
+
 module.exports = {
   searchMapRoutes,
   getRouteMap,
+  listRouteMaps,
 };

@@ -4,6 +4,7 @@ const { Route } = require('../../models');
 const ApiError = require('../../utils/shared/ApiError');
 const { routeCatalogDisplay } = require('../../utils/trip/journeyDisplay');
 const { paginationMeta } = require('../../utils/shared/pagination');
+const { getRouteGeometry } = require('../../utils/trip/routeGeometry');
 
 const PUBLIC_ROUTE_FIELDS =
   'origin destination defaultFareMinor currency estimatedDurationMinutes lineLabel distanceMeters';
@@ -85,7 +86,7 @@ async function getAdminRouteById(routeId) {
 async function createRoute(fields) {
   assertDifferentEndpoints(fields);
   try {
-    const route = await Route.create(fields);
+    const route = await Route.create(normalizeGeometryFields(fields));
     return toAdminRoute(route);
   } catch (error) {
     if (routeDuplicateError(error)) throw routeAlreadyExists();
@@ -97,7 +98,7 @@ async function updateRoute(routeId, fields) {
   const route = await Route.findById(routeId);
   if (!route) throw routeNotFound();
 
-  route.set(fields);
+  route.set(normalizeGeometryFields(fields));
   assertDifferentEndpoints(route);
   try {
     await route.save();
@@ -137,12 +138,19 @@ function toAdminRoute(route) {
   if (!route) return null;
   return {
     ...toPublicRoute(route),
-    mapGeometry: route.mapGeometry ?? null,
+    geometry: getRouteGeometry(route),
+    mapGeometry: getRouteGeometry(route),
     isActive: route.isActive,
     bookingFence: route.bookingFence,
     createdAt: route.createdAt,
     updatedAt: route.updatedAt,
   };
+}
+
+function normalizeGeometryFields(fields) {
+  if (fields.mapGeometry === undefined) return fields;
+  const { mapGeometry, ...routeFields } = fields;
+  return { ...routeFields, geometry: mapGeometry };
 }
 
 module.exports = {
