@@ -19,6 +19,7 @@ const router = Router();
 
 router.use(authenticate, requireRole('passenger'));
 router.get('/', validate(listRoutesSchema, 'query'), routeController.listRoutes);
+router.get('/map', routeMapController.listRouteMaps);
 router.post('/map-search', validate(mapSearchBodySchema, 'body'), routeMapController.searchMapRoutes);
 router.get(
   '/:routeId/map',

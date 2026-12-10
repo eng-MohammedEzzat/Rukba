@@ -33,6 +33,7 @@ const routeFieldsSchema = {
   lineLabel: z.string().trim().min(1).max(40).nullable(),
   distanceMeters: z.number().int().min(1).nullable(),
   mapGeometry: mapGeometrySchema,
+  geometry: mapGeometrySchema,
   isActive: z.boolean(),
 };
 
@@ -46,9 +47,11 @@ const createRoutesSchema = z
     lineLabel: routeFieldsSchema.lineLabel.optional(),
     distanceMeters: routeFieldsSchema.distanceMeters.optional(),
     mapGeometry: routeFieldsSchema.mapGeometry.optional(),
+    geometry: routeFieldsSchema.geometry.optional(),
     isActive: routeFieldsSchema.isActive.optional(),
   })
-  .strict();
+  .strict()
+  .refine(hasSingleGeometryField, 'أرسل geometry أو mapGeometry وليس كليهما');
 
 const updateRouteSchema = z
   .object({
@@ -60,10 +63,16 @@ const updateRouteSchema = z
     lineLabel: routeFieldsSchema.lineLabel.optional(),
     distanceMeters: routeFieldsSchema.distanceMeters.optional(),
     mapGeometry: routeFieldsSchema.mapGeometry.optional(),
+    geometry: routeFieldsSchema.geometry.optional(),
     isActive: routeFieldsSchema.isActive.optional(),
   })
   .strict()
+  .refine(hasSingleGeometryField, 'أرسل geometry أو mapGeometry وليس كليهما')
   .refine((fields) => Object.keys(fields).length > 0, 'يجب إرسال حقل واحد على الأقل للتحديث');
+
+function hasSingleGeometryField(fields) {
+  return fields.geometry === undefined || fields.mapGeometry === undefined;
+}
 
 const adminListRoutesSchema = z
   .object({

@@ -56,6 +56,13 @@ const routeSchema = new mongoose.Schema(
         message: 'distanceMeters must be a positive safe integer',
       },
     },
+    geometry: {
+      type: mongoose.Schema.Types.Mixed,
+      validate: {
+        validator: isValidRouteGeometry,
+        message: 'geometry must be null or a simple LineString',
+      },
+    },
     mapGeometry: {
       type: mongoose.Schema.Types.Mixed,
       default: null,

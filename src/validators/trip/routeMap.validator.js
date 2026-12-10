@@ -37,6 +37,7 @@ const routeMapParamsSchema = z
   .strict();
 
 module.exports = {
+  coordinatePair,
   mapSearchBodySchema,
   routeMapParamsSchema,
 };

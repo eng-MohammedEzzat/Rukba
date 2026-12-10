@@ -210,10 +210,10 @@ Driver phase D1 adds Driver profile, admin application review, and related admin
 | GET | `/api/v1/admin/driver-applications` | List pending applications |
 | GET | `/api/v1/admin/driver-applications/:applicationId` | Read an application and its decision |
 | POST | `/api/v1/admin/driver-applications/:applicationId/decision` | Approve or reject once |
-| GET | `/api/v1/admin/routes` | All routes, including inactive; optional pagination, origin, destination, `isActive`, and search filters; admin payload may include optional `mapGeometry` |
-| GET | `/api/v1/admin/routes/:routeId` | Read one route including admin-only lifecycle fields and optional `mapGeometry` |
-| POST | `/api/v1/admin/routes` | Create a route; origin, destination, fare, and estimated duration are required (`201`); optional `mapGeometry` LineString or `null` |
-| PATCH | `/api/v1/admin/routes/:routeId` | Update route details, active status, or `mapGeometry` (including `null` to clear); does not delete route history |
+| GET | `/api/v1/admin/routes` | All routes, including inactive; optional pagination, origin, destination, `isActive`, and search filters; admin payload may include optional `geometry` |
+| GET | `/api/v1/admin/routes/:routeId` | Read one route including admin-only lifecycle fields and optional `geometry` |
+| POST | `/api/v1/admin/routes` | Create a route; origin, destination, fare, and estimated duration are required (`201`); optional `geometry` LineString or `null` |
+| PATCH | `/api/v1/admin/routes/:routeId` | Update route details, active status, or `geometry` (including `null` to clear); does not delete route history |
 
 ### Admin dashboard and user lookup
 
@@ -270,7 +270,7 @@ An active, verified Driver with a complete profile can list active Routes, creat
 
 | Method | Path | Notes |
 |--------|------|-------|
-| GET | `/api/v1/driver/routes` | Active Routes; `page` 1+, `limit` 1–50, optional exact origin/destination filters (no `mapGeometry`) |
+| GET | `/api/v1/driver/routes` | Active Routes; `page` 1+, `limit` 1–50, optional exact origin/destination filters (no `geometry`) |
 | POST | `/api/v1/driver/routes/map-search` | Eligible driver; `{ "origin": [lng, lat], "destination": [lng, lat] }`; up to 10 direction-aware matches |
 | GET | `/api/v1/driver/routes/:routeId/map` | Eligible driver; `{ routeId, geometry }` or `404` `ROUTE_MAP_NOT_FOUND` |
 | POST | `/api/v1/driver/trips` | `{ "routeId", "vehicleLabel"? }`; creates the run already started |
@@ -305,7 +305,7 @@ All ticket routes below require `Authorization: Bearer <accessToken>` and the pa
 | Method | Path | Notes |
 |--------|------|--------|
 | GET | `/api/v1/home` | First-screen payload: public `user` and the passenger's `savedRoutes` (newest first, up to 20) |
-| GET | `/api/v1/routes` | Active route catalog (origin/destination picker); passenger-authenticated; does not include `mapGeometry` |
+| GET | `/api/v1/routes` | Active route catalog (origin/destination picker); passenger-authenticated; does not include `geometry` |
 | POST | `/api/v1/routes/map-search` | Passenger; `{ "origin": [lng, lat], "destination": [lng, lat] }`; up to 10 direction-aware matches (`Cache-Control: no-store`) |
 | GET | `/api/v1/routes/:routeId/map` | Passenger; `{ routeId, geometry }` for an active mapped route; otherwise `404` `ROUTE_MAP_NOT_FOUND` |
 | POST | `/api/v1/saved-routes` | Save an active Route with `{ "routeId", "address"? }` (`address`: optional passenger label, max 120 chars); idempotent if already saved |
@@ -438,3 +438,13 @@ Specific codes by area:
 2. Copy **Cloud name**, **API Key**, and **API Secret** into `.env`.
 3. Optionally upload a default avatar and set `CLOUDINARY_DEFAULT_IMAGE_URL` to its secure URL.
 4. Ticket QR assets use delivery type `authenticated` (not public upload URLs).
+
+### Route map geometry contract (December 9, 2026)
+
+Admin route drawing: `POST /api/v1/admin/routes/preview` accepts numeric `[lng, lat]` `origin`, `destination`, and optional ordered `waypoints` (up to 8). It returns `data: { geometry, distanceMeters, estimatedDurationMinutes, snappedPoints }` without writing to the database. Review the drawing, then save it with the existing admin create/update endpoint. See [the React Native implementation handoff](docs/react-native-admin-route-drawing-plan.ar.md).
+
+`ROUTE_ROUTING_BASE_URL` configures an OSRM-compatible provider (development default: `https://router.project-osrm.org`). Preview requests have an 8-second provider timeout and a 300-meter snapping radius per point; no client-supplied provider URL is accepted. Routing failures do not produce a substitute geometry or save a route.
+
+Admin create/update accepts `geometry` (GeoJSON LineString, `[lng, lat]`) or `null` to clear it. Legacy `mapGeometry` input remains supported; send only one name. Existing legacy drawings remain readable.
+
+`GET /api/v1/routes/map` (passenger) and `GET /api/v1/driver/routes/map` (eligible driver) load all active route drawings as `data.routes: [{ routeId, geometry }]`. Search still uses the authenticated map-search endpoints; routes without drawings are excluded. Populate approved route drawings through the admin API before expecting geographic matches. See [the API contract](docs/route-map-api.ar.md).
